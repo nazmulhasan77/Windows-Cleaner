@@ -45,6 +45,20 @@ USER_SCAN_ROOTS = [
 PROJECT_DEP_DIRS = {"node_modules", ".venv", "venv", "build", "dist", "target"}
 BROWSER_PROFILE_DIRS = ("Default", "Profile")
 
+# Progress reporting --------------------------------------------------------
+# A scan can take a while (walking multi-GB caches), so callers may pass a
+# callback ``progress(percent: int, message: str)`` to ``scan_all`` to drive a
+# progress indicator. The callback is stored here so the deep helpers can
+# report which folder they are currently measuring.
+_progress_callback = None
+_progress_percent = 0
+
+
+def _report(message: str) -> None:
+    """Tell the active listener what is being measured right now."""
+    if _progress_callback is not None:
+        _progress_callback(_progress_percent, message)
+
 
 @dataclass
 class ScanResult:
@@ -96,21 +110,44 @@ def _is_accessible(path: str) -> bool:
         return False
 
 
-def scan_all() -> ScanResult:
+def scan_all(progress=None) -> ScanResult:
+    """Scan the disk and return every large cleanable/junk item found.
+
+    ``progress`` (optional) is called as ``progress(percent, message)`` so a UI
+    can show live feedback instead of appearing frozen.
+    """
+    global _progress_callback, _progress_percent
+    _progress_callback = progress
+
     summary = read_disk_summary()
     items: list[StorageItem] = []
     blocked: list[str] = []
 
-    _scan_browsers(items)
-    _scan_dev_caches(items)
-    _scan_android(items)
-    _scan_ai_models(items)
-    _scan_vms_docker(items)
-    _scan_package_managers(items)
-    _scan_ide_app_caches(items)
-    _scan_system_and_recycle_bin(items, blocked)
-    _scan_projects_and_large_files(items, blocked)
-    _scan_applications(items)
+    steps = [
+        ("browser caches", lambda: _scan_browsers(items)),
+        ("developer caches", lambda: _scan_dev_caches(items)),
+        ("Android & mobile data", lambda: _scan_android(items)),
+        ("AI models", lambda: _scan_ai_models(items)),
+        ("virtual machines & Docker", lambda: _scan_vms_docker(items)),
+        ("package-manager caches", lambda: _scan_package_managers(items)),
+        ("IDE & app caches", lambda: _scan_ide_app_caches(items)),
+        ("system & Recycle Bin", lambda: _scan_system_and_recycle_bin(items, blocked)),
+        ("projects & large files", lambda: _scan_projects_and_large_files(items, blocked)),
+        ("installed applications", lambda: _scan_applications(items)),
+    ]
+
+    total = len(steps)
+    try:
+        for index, (label, step) in enumerate(steps, start=1):
+            _progress_percent = int((index - 1) * 100 / total)
+            _report(label)
+            step()
+            _progress_percent = int(index * 100 / total)
+            _report(label)
+        _progress_percent = 100
+        _report("final touches")
+    finally:
+        _progress_callback = None
 
     filtered = [i for i in items if i.size_bytes > MB]  # > 1 MB
     filtered.sort(key=lambda i: (i.safety.sort_order, -i.size_bytes))
@@ -614,6 +651,7 @@ def _scan_projects_and_large_files(items: list[StorageItem], blocked: list[str])
                 if d in PROJECT_DEP_DIRS:
                     dep_path = os.path.join(current, d)
                     dirs.remove(d)
+                    _report(f"project {d}")
                     size = dir_size_bytes(dep_path)
                     if size > 25 * MB:
                         parent_name = os.path.basename(current)
@@ -668,6 +706,7 @@ def _scan_applications(items: list[StorageItem]) -> None:
             if entry.startswith("."):
                 continue
             path = os.path.join(apps_root, entry)
+            _report(f"installed app {entry}")
             size = dir_size_bytes(path)
             if size > 300 * MB:
                 entries.append((entry, path, size))
@@ -710,6 +749,7 @@ def _add_dir(
 ) -> None:
     if not os.path.exists(path):
         return
+    _report(name)
     size = dir_size_bytes(path)
     if size < min_bytes:
         return

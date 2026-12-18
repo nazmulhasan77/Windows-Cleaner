@@ -2,6 +2,8 @@
 
 A native **Windows** disk audit & safe-cleanup tool — a Python/PySide6 GUI app plus a PowerShell CLI script. Inspect storage usage, see safety recommendations, check/uncheck items, and clean safely.
 
+![Windows Cleaner GUI — storage overview bar, safety filters, and per-item recommendations](assets/screenshot.png)
+
 > Mirrors the macOS Cleaner project: same safety model (Safe / Optional / Important), same read-everything / delete-only-what-you-select workflow.
 
 ## Safety levels
@@ -83,6 +85,9 @@ Windows-Cleaner/
 │  ├─ scanner.py    # scans Windows cache, dev, project and app locations
 │  ├─ cleaner.py    # safe-path guard, recycle-bin/permanent delete, UAC batching
 │  └─ ui.py         # PySide6 MainWindow / ItemRow / ConfirmDialog
+├─ assets/
+│  ├─ icon.ico      # app icon
+│  └─ screenshot.png # README preview
 ├─ win_clean.ps1    # PowerShell CLI
 ├─ build_app.ps1    # PyInstaller build script
 ├─ requirements.txt

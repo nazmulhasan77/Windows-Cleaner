@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 
-from PySide6.QtCore import QRectF, Qt, QThread, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -25,8 +26,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -54,40 +55,99 @@ SAFETY_ICONS = {
 
 STYLESHEET = """
 QMainWindow, QWidget#Root { background: #f4f5f7; }
+QLabel { color: #1f2937; background: transparent; }
 QFrame#Card {
     background: #ffffff;
     border: 1px solid #e2e4e8;
     border-radius: 12px;
 }
-QLabel#CardTitle { font-size: 15px; font-weight: 600; }
+QLabel#CardTitle { font-size: 15px; font-weight: 600; color: #1f2937; }
 QLabel#CardSubtitle { color: #6b7280; }
-QLabel#Path { font-family: Consolas, monospace; color: #6b7280; }
+QLabel#Path { font-family: Consolas, "Cascadia Mono", monospace; color: #6b7280; }
 QLabel#Recommendation { color: #6b7280; }
-QListWidget { background: #ffffff; border: 1px solid #e2e4e8; border-radius: 10px; }
-QListWidget::item { border-bottom: 1px solid #f0f1f3; }
-QListWidget::item:selected { background: #eaf1fb; color: #111827; }
-QListWidget#Sidebar { border-radius: 10px; }
-QLabel#Badge { border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
 QLabel#Muted { color: #6b7280; }
-QPushButton { padding: 5px 12px; border-radius: 8px; border: 1px solid #d5d8dd; background: #ffffff; }
+QLabel#ScanStatus { color: #4b5563; font-size: 12px; }
+QLabel#EmptyState { color: #9aa1ac; font-size: 14px; }
+QLabel#Badge { border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
+
+QListWidget {
+    background: #ffffff;
+    border: 1px solid #e2e4e8;
+    border-radius: 10px;
+    outline: 0;
+    color: #1f2937;
+}
+QListWidget::item { color: #1f2937; }
+QListWidget#Sidebar { padding: 6px; }
+QListWidget#Sidebar::item { padding: 8px 10px; border-radius: 8px; }
+QListWidget#Sidebar::item:hover { background: #f3f4f6; }
+QListWidget#Sidebar::item:selected {
+    background: #e8f0fe;
+    color: #1a4fb4;
+    border: 1px solid #c7dbfb;
+}
+QListWidget#ItemList::item { padding: 0px; border-bottom: 1px solid #f0f1f3; }
+
+QPushButton {
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid #d5d8dd;
+    background: #ffffff;
+    color: #1f2937;
+}
 QPushButton:hover { background: #f0f1f3; }
-QPushButton#Primary { background: #d13438; color: #ffffff; border: none; font-weight: 600; padding: 8px 18px; }
+QPushButton:pressed { background: #e6e8eb; }
+QPushButton:disabled { color: #a8adb5; background: #f5f6f7; border-color: #e6e8eb; }
+QPushButton#Primary {
+    background: #d13438;
+    color: #ffffff;
+    border: none;
+    font-weight: 600;
+    padding: 8px 20px;
+}
 QPushButton#Primary:hover { background: #b72c30; }
-QPushButton#Primary:disabled { background: #e5b5b7; }
-QLineEdit { padding: 6px 10px; border: 1px solid #d5d8dd; border-radius: 8px; background: #ffffff; }
+QPushButton#Primary:disabled { background: #e8bfc1; color: #ffffff; }
+
+QLineEdit {
+    padding: 7px 12px;
+    border: 1px solid #d5d8dd;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #1f2937;
+    selection-background-color: #2f6fd0;
+    selection-color: #ffffff;
+}
+QLineEdit:focus { border: 1px solid #2f6fd0; }
+
+QCheckBox { color: #1f2937; spacing: 6px; }
+
+QProgressBar {
+    border: none;
+    border-radius: 3px;
+    background: #eceef1;
+    text-align: center;
+}
+QProgressBar::chunk { border-radius: 3px; background: #2f6fd0; }
+
 QFrame#BottomBar { background: #ffffff; border-top: 1px solid #e2e4e8; }
+
+QDialog, QMessageBox { background: #ffffff; }
+QMessageBox QLabel { color: #1f2937; }
+QToolTip { color: #1f2937; background: #ffffff; border: 1px solid #d5d8dd; }
 """
 
 
 class ScanWorker(QThread):
     scan_finished = Signal(object)
+    progress = Signal(int, str)
 
     def run(self) -> None:  # noqa: D401
-        self.scan_finished.emit(scanner.scan_all())
+        self.scan_finished.emit(scanner.scan_all(self.progress.emit))
 
 
 class CleanWorker(QThread):
     clean_finished = Signal(object, object)
+    progress = Signal(int, str)
 
     def __init__(self, items: list[StorageItem], use_recycle_bin: bool) -> None:
         super().__init__()
@@ -95,8 +155,11 @@ class CleanWorker(QThread):
         self._use_recycle_bin = use_recycle_bin
 
     def run(self) -> None:
+        self.progress.emit(5, "selected items")
         outcome: CleanOutcome = cleaner.clean(self._items, self._use_recycle_bin)
-        updated = scanner.scan_all()
+        self.progress.emit(50, "rescanned storage")
+        # Re-scan after cleaning, mapping its 0-100 to the 50-100 stretch here.
+        updated = scanner.scan_all(lambda pct, msg: self.progress.emit(50 + pct // 2, msg))
         self.clean_finished.emit(outcome, updated)
 
 
@@ -267,6 +330,16 @@ class MainWindow(QMainWindow):
         self._scan_worker: ScanWorker | None = None
         self._clean_worker: CleanWorker | None = None
 
+        # Live progress state (driven by the workers + a small animation timer).
+        self._progress_verb = "Scanning"
+        self._progress_step = "storage"
+        self._progress_percent = 0
+        self._progress_tick = 0
+        self._progress_started = 0.0
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(250)
+        self._progress_timer.timeout.connect(self._on_progress_tick)
+
         root = QWidget()
         root.setObjectName("Root")
         self.setCentralWidget(root)
@@ -276,7 +349,7 @@ class MainWindow(QMainWindow):
 
         self.sidebar = QListWidget()
         self.sidebar.setObjectName("Sidebar")
-        self.sidebar.setFixedWidth(240)
+        self.sidebar.setFixedWidth(252)
         self.sidebar.currentRowChanged.connect(self._on_filter_changed)
         outer.addWidget(self.sidebar)
 
@@ -295,6 +368,7 @@ class MainWindow(QMainWindow):
         right.addWidget(self.search)
 
         self.item_list = QListWidget()
+        self.item_list.setObjectName("ItemList")
         self.item_list.setSelectionMode(QAbstractItemView.NoSelection)
         right.addWidget(self.item_list, 1)
 
@@ -333,6 +407,24 @@ class MainWindow(QMainWindow):
         for btn in (self.select_safe_btn, self.deselect_btn, self.rescan_btn):
             top.addWidget(btn)
         layout.addLayout(top)
+
+        # Live scan/clean progress — hidden until work starts, so the header
+        # never looks frozen while a large cache is being walked.
+        self.progress_box = QWidget()
+        progress_layout = QVBoxLayout(self.progress_box)
+        progress_layout.setContentsMargins(0, 0, 0, 0)
+        progress_layout.setSpacing(7)
+        self.progress_label = QLabel("")
+        self.progress_label.setObjectName("ScanStatus")
+        progress_layout.addWidget(self.progress_label)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setFixedHeight(6)
+        progress_layout.addWidget(self.progress_bar)
+        self.progress_box.setVisible(False)
+        layout.addWidget(self.progress_box)
 
         self.bar = SegmentedBar()
         layout.addWidget(self.bar)
@@ -384,6 +476,42 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.clean_btn)
         return bar
 
+    # -- Progress ---------------------------------------------------------
+
+    def _begin_progress(self, verb: str, step: str) -> None:
+        self._progress_verb = verb
+        self._progress_step = step
+        self._progress_percent = 0
+        self._progress_tick = 0
+        self._progress_started = time.monotonic()
+        self.progress_bar.setValue(0)
+        self.progress_box.setVisible(True)
+        self._progress_timer.start()
+        self._render_progress()
+
+    def _end_progress(self) -> None:
+        self._progress_timer.stop()
+        self.progress_box.setVisible(False)
+
+    def _on_progress(self, percent: int, message: str) -> None:
+        self._progress_percent = max(0, min(100, percent))
+        self._progress_step = message
+        self.progress_bar.setValue(self._progress_percent)
+        self._render_progress()
+
+    def _on_progress_tick(self) -> None:
+        self._progress_tick += 1
+        self._render_progress()
+
+    def _render_progress(self) -> None:
+        dots = "." * ((self._progress_tick % 3) + 1)
+        elapsed = int(time.monotonic() - self._progress_started)
+        clock = f"{elapsed // 60}m {elapsed % 60:02d}s" if elapsed >= 60 else f"{elapsed}s"
+        self.progress_label.setText(
+            f"{self._progress_verb} {self._progress_step}{dots}"
+            f"    {self._progress_percent}%    elapsed {clock}"
+        )
+
     # -- Scanning ---------------------------------------------------------
 
     def rescan(self) -> None:
@@ -392,11 +520,14 @@ class MainWindow(QMainWindow):
         self.is_scanning = True
         self.rescan_btn.setEnabled(False)
         self.disk_subtitle.setText("Scanning storage...")
+        self._begin_progress("Scanning", "storage")
         self._scan_worker = ScanWorker()
+        self._scan_worker.progress.connect(self._on_progress)
         self._scan_worker.scan_finished.connect(self._on_scan_finished)
         self._scan_worker.start()
 
     def _on_scan_finished(self, result) -> None:
+        self._end_progress()
         self.summary = result.summary
         self.items = result.items
         self.blocked_paths = result.blocked_paths
@@ -437,35 +568,45 @@ class MainWindow(QMainWindow):
         self.sidebar.clear()
         self._sidebar_keys = []
 
-        def add(text: str, key: tuple) -> None:
-            self.sidebar.addItem(text)
+        def add(text: str, key, header: bool = False) -> None:
+            entry = QListWidgetItem(text)
+            if header:
+                entry.setFlags(Qt.ItemFlag.NoItemFlags)
+                entry.setForeground(QColor("#9aa1ac"))
+                font = entry.font()
+                font.setBold(True)
+                font.setPointSize(max(7, font.pointSize() - 1))
+                entry.setFont(font)
+            else:
+                entry.setForeground(QColor("#1f2937"))
+                entry.setToolTip(text)
+            self.sidebar.addItem(entry)
             self._sidebar_keys.append(key)
 
         add(f"All Storage    {format_bytes(sum(i.size_bytes for i in self.items))}", ("all", None))
-        add("— Recommendations —", None)
+        add("RECOMMENDATIONS", None, header=True)
         for level in SafetyLevel:
             total = sum(i.size_bytes for i in self.items if i.safety is level)
-            add(f"{SAFETY_ICONS[level]} {level.value}    {format_bytes(total)}", ("safety", level))
-        add("— Categories —", None)
+            add(f"{SAFETY_ICONS[level]}  {level.value}    {format_bytes(total)}", ("safety", level))
+        add("CATEGORIES", None, header=True)
         for cat in ItemCategory:
             total = sum(i.size_bytes for i in self.items if i.category is cat)
             if total > 0:
-                add(f"{cat.icon} {cat.value}    {format_bytes(total)}", ("category", cat))
+                add(f"{cat.icon}  {cat.value}    {format_bytes(total)}", ("category", cat))
 
         self.sidebar.blockSignals(False)
         self.sidebar.setCurrentRow(0)
         self.filter_key = ("all", None)
+        self.filter_label.setText(self._filter_title(self.filter_key))
 
     def _on_filter_changed(self, row: int) -> None:
         if row < 0 or row >= len(getattr(self, "_sidebar_keys", [])):
             return
         key = self._sidebar_keys[row]
         if key is None:
-            # Header row — move to the next real entry.
-            self.sidebar.setCurrentRow(row + 1)
+            # Section header — not selectable, ignore.
             return
         self.filter_key = key
-        self.filter_label.setText(self._filter_title(key))
         self._refresh_list()
 
     def _filter_title(self, key: tuple) -> str:
@@ -499,7 +640,22 @@ class MainWindow(QMainWindow):
 
     def _refresh_list(self) -> None:
         self.item_list.clear()
-        for item in self._filtered_items():
+        rows = self._filtered_items()
+        title = self._filter_title(self.filter_key)
+        self.filter_label.setText(f"{title}  ·  {len(rows)} item(s)")
+
+        if not rows:
+            entry = QListWidgetItem(self.item_list)
+            empty = QLabel("Nothing to show here.\nTry another category or clear the search.")
+            empty.setObjectName("EmptyState")
+            empty.setAlignment(Qt.AlignCenter)
+            entry.setSizeHint(QSize(0, 80))
+            self.item_list.addItem(entry)
+            self.item_list.setItemWidget(entry, empty)
+            self._update_selection_ui()
+            return
+
+        for item in rows:
             row = ItemRow(item)
             row.toggled.connect(self._on_toggle)
             row.reveal.connect(self.reveal_in_explorer)
@@ -587,11 +743,14 @@ class MainWindow(QMainWindow):
         self.clean_btn.setEnabled(False)
         self.clean_btn.setText("Cleaning...")
         self.status_label.setVisible(False)
+        self._begin_progress("Working on", "selected items")
         self._clean_worker = CleanWorker(items, use_recycle_bin)
+        self._clean_worker.progress.connect(self._on_progress)
         self._clean_worker.clean_finished.connect(self._on_clean_finished)
         self._clean_worker.start()
 
     def _on_clean_finished(self, outcome: CleanOutcome, result) -> None:
+        self._end_progress()
         self.is_cleaning = False
         self.clean_btn.setText("Clean Selected")
         self.summary = result.summary
@@ -621,6 +780,18 @@ class MainWindow(QMainWindow):
             )
         self.status_label.setText(text)
         self.status_label.setVisible(True)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        """Stop background workers so closing mid-scan never crashes Qt."""
+        self._progress_timer.stop()
+        for worker in (self._scan_worker, self._clean_worker):
+            if worker is None or not worker.isRunning():
+                continue
+            worker.requestInterruption()
+            if not worker.wait(3000):
+                worker.terminate()
+                worker.wait(1000)
+        super().closeEvent(event)
 
     def reveal_in_explorer(self, path: str) -> None:
         target = path if os.path.isdir(path) else os.path.dirname(path)
