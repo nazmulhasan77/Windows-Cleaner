@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import time
 
-from PySide6.QtCore import QRectF, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -52,6 +53,31 @@ SAFETY_ICONS = {
     SafetyLevel.OPTIONAL: "\u26A0",        # warning
     SafetyLevel.IMPORTANT: "\U0001F512",   # lock
 }
+
+
+def _checkmark_url() -> str:
+    """Draw a white check glyph once and return a stylesheet-friendly URL.
+
+    Qt's native (Fusion) unchecked indicator is a near-white square that all but
+    disappears on a white card, so the checkbox has to be drawn from the
+    stylesheet — which means the checked state needs a real image for the tick.
+    Rendering it here keeps the executable self-contained (no bundled assets).
+    """
+    path = os.path.join(tempfile.gettempdir(), "windows-cleaner-check.png")
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    pen = QPen(QColor("#ffffff"))
+    pen.setWidthF(4.5)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.drawPolyline([QPointF(8, 17), QPointF(14, 23), QPointF(24, 10)])
+    painter.end()
+    pixmap.save(path)
+    return path.replace("\\", "/")
+
 
 STYLESHEET = """
 QMainWindow, QWidget#Root { background: #f4f5f7; }
@@ -119,7 +145,23 @@ QLineEdit {
 }
 QLineEdit:focus { border: 1px solid #2f6fd0; }
 
-QCheckBox { color: #1f2937; spacing: 6px; }
+QCheckBox { color: #1f2937; spacing: 8px; }
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 2px solid #7c8798;
+    border-radius: 4px;
+    background: #ffffff;
+}
+QCheckBox::indicator:hover { border-color: #2f6fd0; }
+QCheckBox::indicator:checked {
+    background: #2f6fd0;
+    border-color: #2f6fd0;
+    image: url("__CHECK_ICON__");
+}
+QCheckBox::indicator:checked:hover { background: #2760b8; border-color: #2760b8; }
+QCheckBox::indicator:disabled { border-color: #d5d8dd; background: #f5f6f7; }
+QCheckBox::indicator:checked:disabled { background: #c3cbd6; border-color: #c3cbd6; }
 
 QProgressBar {
     border: none;
@@ -318,7 +360,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Windows Cleaner — Storage Manager")
         self.resize(1040, 700)
-        self.setStyleSheet(STYLESHEET)
+        self.setStyleSheet(STYLESHEET.replace("__CHECK_ICON__", _checkmark_url()))
 
         self.items: list[StorageItem] = []
         self.blocked_paths: list[str] = []
