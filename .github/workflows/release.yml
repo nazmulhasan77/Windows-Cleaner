@@ -1,0 +1,75 @@
+name: Release Windows Cleaner
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Resolve release version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.version }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build executable and zip
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+          ./build_app.ps1 -Zip -Version "$env:RELEASE_TAG"
+
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          $exeHash = (Get-FileHash "dist\Windows Cleaner.exe" -Algorithm SHA256).Hash
+          $ps1Hash = (Get-FileHash "win_clean.ps1" -Algorithm SHA256).Hash
+          "SHA256 (Windows Cleaner.exe) = $exeHash" | Out-File -Encoding ascii SHA256SUMS.txt
+          "SHA256 (win_clean.ps1)        = $ps1Hash" | Out-File -Encoding ascii -Append SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "Windows Cleaner ${{ env.RELEASE_TAG }}"
+          generate_release_notes: true
+          body: |
+            ## Downloads
+            - **`Windows-Cleaner.zip`** — Contains **Windows Cleaner.exe** + `win_clean.ps1`
+            - **`win_clean.ps1`** — Standalone PowerShell CLI (`-Audit`, `-Clean`, `-Deep`)
+
+            > **First Launch (unsigned):** Windows SmartScreen may warn about an unknown publisher.
+            > Click **More info -> Run anyway**. Admin actions prompt a single UAC dialog.
+          files: |
+            Windows-Cleaner.zip
+            win_clean.ps1
+            SHA256SUMS.txt
