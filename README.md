@@ -86,7 +86,8 @@ Windows-Cleaner/
 │  ├─ cleaner.py    # safe-path guard, recycle-bin/permanent delete, UAC batching
 │  └─ ui.py         # PySide6 MainWindow / ItemRow / ConfirmDialog
 ├─ assets/
-│  ├─ icon.ico      # app icon
+│  ├─ icon.png      # app icon source
+│  ├─ icon.ico      # app icon (Windows executable)
 │  └─ screenshot.png # README preview
 ├─ win_clean.ps1    # PowerShell CLI
 ├─ build_app.ps1    # PyInstaller build script
